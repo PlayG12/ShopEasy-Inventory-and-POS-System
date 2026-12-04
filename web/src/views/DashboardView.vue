@@ -1,33 +1,118 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { Goods, ShoppingCart } from '@element-plus/icons-vue'
-import http from '../api/http'
+import { Goods, Refresh, ShoppingCart } from '@element-plus/icons-vue'
+import { fetchInventorySummary } from '../api/inventory'
+import { fetchReportOverview } from '../api/report'
+import { fetchStores } from '../api/store'
 import { useAuthStore } from '../stores/auth'
-import type { ApiResponse } from '../api/types'
+import type { InventorySummary, ReportOverview, Store } from '../api/types'
 
 const router = useRouter()
 const auth = useAuthStore()
+
+const stores = ref<Store[]>([])
+const storeFilter = ref(0)
+const loading = ref(false)
+const report = ref<ReportOverview | null>(null)
+const inventory = ref<InventorySummary>({
+  productCount: 0,
+  totalStock: 0,
+  warningCount: 0,
+  todayOutbound: 0,
+})
+const lastUpdated = ref('')
 const canUsePos = computed(() => !auth.isAdmin)
-const backendStatus = ref<'checking' | 'online' | 'offline'>('checking')
 
-const stats = [
-  { label: '今日销售额', value: '--', hint: '销售模块接入后展示' },
-  { label: '今日订单数', value: '--', hint: '销售模块接入后展示' },
-  { label: '库存预警商品', value: '--', hint: '库存模块接入后展示' },
-  { label: '会员总数', value: '--', hint: '会员模块接入后展示' },
-]
+let timer: number | undefined
 
-const statusText = ref('正在检测后端服务')
+const stats = computed(() => [
+  { label: '今日销售额', value: money(report.value?.summary.todaySales), hint: '已完成支付的账单' },
+  { label: '今日订单数', value: String(report.value?.summary.todayOrders ?? 0), hint: '含普通与会员结算' },
+  { label: '今日客单价', value: money(report.value?.summary.todayAvg), hint: '今日销售额 / 订单数' },
+  { label: '本月销售额', value: money(report.value?.summary.monthSales), hint: `本月 ${report.value?.summary.monthOrders ?? 0} 单` },
+  { label: '库存预警', value: String(inventory.value.warningCount), hint: `商品总数 ${inventory.value.productCount}` },
+  { label: '库存总量', value: String(inventory.value.totalStock), hint: `今日出库 ${inventory.value.todayOutbound}` },
+])
 
-onMounted(async () => {
+const trendMax = computed(() =>
+  Math.max(1, ...(report.value?.trend.map((item) => Number(item.salesAmount)) ?? [0])),
+)
+
+const topProducts = computed(() => (report.value?.productRanking ?? []).slice(0, 5))
+const cashierRanking = computed(() => report.value?.cashierRanking ?? [])
+
+function money(value: number | null | undefined) {
+  return `¥${Number(value ?? 0).toFixed(2)}`
+}
+
+function formatDate(value: string) {
+  return value?.slice(5) ?? ''
+}
+
+function formatClock() {
+  return new Intl.DateTimeFormat('zh-CN', { hour12: false, timeStyle: 'medium' }).format(new Date())
+}
+
+function lastDaysRange(days: number): [string, string] {
+  const end = new Date()
+  const start = new Date()
+  start.setDate(end.getDate() - days + 1)
+  return [formatDay(start), formatDay(end)]
+}
+
+function formatDay(date: Date) {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+async function loadStores() {
+  if (!auth.isAdmin) {
+    return
+  }
   try {
-    const response = await http.get<ApiResponse<{ status: string }>>('/health')
-    backendStatus.value = response.data.data.status === 'UP' ? 'online' : 'offline'
-    statusText.value = backendStatus.value === 'online' ? '后端服务已连接' : '后端服务状态异常'
+    stores.value = await fetchStores()
   } catch {
-    backendStatus.value = 'offline'
-    statusText.value = '无法连接后端服务，请先启动 server'
+    stores.value = []
+  }
+}
+
+async function loadDashboard() {
+  loading.value = true
+  try {
+    const storeId = auth.isAdmin && storeFilter.value !== 0 ? storeFilter.value : undefined
+    const [startDate, endDate] = lastDaysRange(7)
+    const [reportData, inventoryData] = await Promise.all([
+      fetchReportOverview({ storeId, startDate, endDate }),
+      fetchInventorySummary(storeId),
+    ])
+    report.value = reportData
+    inventory.value = inventoryData
+    lastUpdated.value = formatClock()
+  } catch {
+    // 错误提示由请求拦截器统一处理
+  } finally {
+    loading.value = false
+  }
+}
+
+function handleStoreChange() {
+  void loadDashboard()
+}
+
+onMounted(() => {
+  void loadStores()
+  void loadDashboard()
+  timer = window.setInterval(() => {
+    void loadDashboard()
+  }, 30_000)
+})
+
+onUnmounted(() => {
+  if (timer) {
+    window.clearInterval(timer)
   }
 })
 </script>
@@ -35,9 +120,28 @@ onMounted(async () => {
 <template>
   <div class="page">
     <div class="page-header">
-      <el-tag :type="backendStatus === 'online' ? 'success' : backendStatus === 'offline' ? 'danger' : 'info'">
-        {{ statusText }}
-      </el-tag>
+      <div class="realtime">
+        <el-tag type="success" effect="plain">数据实时更新</el-tag>
+        <span class="realtime-text">
+          {{ lastUpdated ? `最后更新 ${lastUpdated}，每 30 秒自动刷新` : '正在加载数据…' }}
+        </span>
+      </div>
+      <div class="header-actions">
+        <el-select
+          v-if="auth.isAdmin"
+          v-model="storeFilter"
+          style="width: 190px"
+          @change="handleStoreChange"
+        >
+          <el-option label="全部门店（汇总）" :value="0" />
+          <el-option v-for="item in stores" :key="item.id" :label="item.name" :value="item.id" />
+        </el-select>
+        <el-button :icon="Refresh" :loading="loading" @click="loadDashboard">刷新</el-button>
+        <el-button v-if="canUsePos" type="primary" :icon="ShoppingCart" @click="router.push('/pos')">
+          收银台
+        </el-button>
+        <el-button :icon="Goods" @click="router.push('/products')">商品管理</el-button>
+      </div>
     </div>
 
     <div class="stat-grid">
@@ -48,32 +152,91 @@ onMounted(async () => {
       </div>
     </div>
 
-    <el-card shadow="never" class="business-card">
+    <div class="chart-grid">
+      <el-card shadow="never" class="business-card" v-loading="loading">
+        <template #header>
+          <span class="card-title">近 7 天销售趋势</span>
+        </template>
+        <div class="trend-list">
+          <div v-for="item in report?.trend ?? []" :key="item.date" class="trend-row">
+            <span class="trend-date">{{ formatDate(item.date) }}</span>
+            <div class="trend-bar">
+              <div
+                class="trend-bar-inner"
+                :style="{ width: `${Math.round((Number(item.salesAmount) / trendMax) * 100)}%` }"
+              />
+            </div>
+            <span class="trend-amount">{{ money(item.salesAmount) }}</span>
+            <span class="trend-orders">{{ item.orderCount }} 单</span>
+          </div>
+        </div>
+      </el-card>
+
+      <el-card shadow="never" class="business-card" v-loading="loading">
+        <template #header>
+          <span class="card-title">商品销量排行</span>
+        </template>
+        <el-table :data="topProducts" size="small">
+          <el-table-column prop="productName" label="商品" min-width="130" show-overflow-tooltip />
+          <el-table-column prop="quantity" label="销量" width="70" align="center" />
+          <el-table-column label="销售额" width="100" align="right">
+            <template #default="{ row }">{{ money(row.salesAmount) }}</template>
+          </el-table-column>
+          <template #empty>
+            <span class="empty-text">暂无销售数据</span>
+          </template>
+        </el-table>
+      </el-card>
+    </div>
+
+    <el-card shadow="never" class="business-card" v-loading="loading">
       <template #header>
-        <span class="card-title">快捷入口</span>
+        <span class="card-title">收银员对账</span>
       </template>
-      <div class="quick-actions">
-        <el-button v-if="canUsePos" type="primary" size="large" :icon="ShoppingCart" @click="router.push('/pos')">
-          打开收银台
-        </el-button>
-        <el-button size="large" :icon="Goods" @click="router.push('/products')">
-          管理商品
-        </el-button>
-      </div>
-      <el-divider />
-      <ul class="todo-list">
-        <li>采购入库：采购单 → 到货入库 → 库存流水</li>
-        <li>销售结算：购物车 → 支付 → 扣减库存并生成流水</li>
-        <li>报表中心：日结、商品排行、毛利分析</li>
-      </ul>
+      <el-table :data="cashierRanking" stripe>
+        <el-table-column label="收银员" width="200">
+          <template #default="{ row }">{{ row.cashierName || '—' }}（{{ row.cashierNo || '—' }}）</template>
+        </el-table-column>
+        <el-table-column prop="orderCount" label="订单数" width="110" align="center" />
+        <el-table-column label="销售额" width="150" align="right">
+          <template #default="{ row }">{{ money(row.salesAmount) }}</template>
+        </el-table-column>
+        <el-table-column label="现金收款" width="150" align="right">
+          <template #default="{ row }">{{ money(row.cashAmount) }}</template>
+        </el-table-column>
+        <el-table-column label="余额收款" width="150" align="right">
+          <template #default="{ row }">{{ money(row.balanceAmount) }}</template>
+        </el-table-column>
+        <template #empty>
+          <span class="empty-text">暂无账单数据</span>
+        </template>
+      </el-table>
     </el-card>
   </div>
 </template>
 
 <style scoped>
+.realtime {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.realtime-text {
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
 
@@ -91,7 +254,7 @@ onMounted(async () => {
 
 .stat-value {
   margin-top: 10px;
-  font-size: 28px;
+  font-size: 26px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -102,25 +265,70 @@ onMounted(async () => {
   color: #9ca3af;
 }
 
+.chart-grid {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr;
+  gap: 16px;
+}
+
 .card-title {
   font-weight: 600;
 }
 
-.quick-actions {
+.trend-list {
   display: flex;
+  flex-direction: column;
   gap: 12px;
-  flex-wrap: wrap;
 }
 
-.todo-list {
-  margin: 0;
-  padding-left: 18px;
-  color: #4b5563;
-  line-height: 2;
+.trend-row {
+  display: grid;
+  grid-template-columns: 52px 1fr 88px 52px;
+  align-items: center;
+  gap: 10px;
   font-size: 13px;
 }
 
-@media (max-width: 1100px) {
+.trend-date {
+  color: #6b7280;
+}
+
+.trend-bar {
+  height: 10px;
+  background: #f3f4f6;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.trend-bar-inner {
+  height: 100%;
+  background: linear-gradient(90deg, #16a34a, #22c55e);
+  border-radius: 999px;
+}
+
+.trend-amount {
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.trend-orders {
+  color: #9ca3af;
+  text-align: right;
+}
+
+.empty-text {
+  color: #9ca3af;
+  font-size: 13px;
+}
+
+@media (max-width: 1200px) {
+  .chart-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 900px) {
   .stat-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

@@ -1,8 +1,11 @@
 package com.shopeasy.module.auth;
 
 import com.shopeasy.common.ApiResponse;
+import com.shopeasy.module.auth.dto.AuthMeResponse;
+import com.shopeasy.module.auth.dto.ChangePasswordRequest;
 import com.shopeasy.module.auth.dto.LoginRequest;
 import com.shopeasy.module.auth.dto.LoginResponse;
+import com.shopeasy.module.auth.dto.PublicChangePasswordRequest;
 import com.shopeasy.module.user.dto.UserView;
 import com.shopeasy.security.CurrentUser;
 import jakarta.validation.Valid;
@@ -26,7 +29,19 @@ public class AuthController {
     }
 
     @GetMapping("/me")
-    public ApiResponse<UserView> me() {
+    public ApiResponse<AuthMeResponse> me() {
         return ApiResponse.ok(authService.currentUser(CurrentUser.get()));
+    }
+
+    @PostMapping("/change-password")
+    public ApiResponse<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
+        authService.changePassword(CurrentUser.get(), request);
+        return ApiResponse.ok();
+    }
+
+    @PostMapping("/change-password-public")
+    public ApiResponse<Void> changePasswordPublic(@Valid @RequestBody PublicChangePasswordRequest request) {
+        authService.changePasswordByLogin(request);
+        return ApiResponse.ok();
     }
 }

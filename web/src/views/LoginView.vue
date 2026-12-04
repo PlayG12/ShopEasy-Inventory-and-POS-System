@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { Lock, User } from '@element-plus/icons-vue'
+import { changePasswordByLogin } from '../api/auth'
 import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
@@ -14,22 +15,81 @@ const formRef = ref<FormInstance>()
 const loading = ref(false)
 const form = reactive({ username: '2026120001', password: '' })
 
+const passwordDialogVisible = ref(false)
+const passwordFormRef = ref<FormInstance>()
+const changing = ref(false)
+const passwordForm = reactive({
+  username: '',
+  oldPassword: '',
+  newPassword: '',
+  confirmPassword: '',
+})
+
 const rules: FormRules = {
   username: [{ required: true, message: '请输入工号', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
 }
 
-const demoAccounts = [
-  { username: '2026120001', label: '超级管理员' },
-  { username: '2026120010', label: '技术主管' },
-  { username: '2026120003', label: '江汉食品店经理' },
-  { username: '2026120006', label: '武昌五金店经理' },
-  { username: '2026120004', label: '江汉食品店店员' },
-]
+const passwordRules: FormRules = {
+  username: [{ required: true, message: '请输入工号', trigger: 'blur' }],
+  oldPassword: [{ required: true, message: '请输入原密码', trigger: 'blur' }],
+  newPassword: [
+    { required: true, message: '请输入新密码', trigger: 'blur' },
+    {
+      pattern: /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9]{6,10}$/,
+      message: '新密码需为 6-10 位字母与数字组合',
+      trigger: 'blur',
+    },
+  ],
+  confirmPassword: [
+    { required: true, message: '请再次输入新密码', trigger: 'blur' },
+    {
+      validator: (_rule, value: string, callback) => {
+        if (value !== passwordForm.newPassword) {
+          callback(new Error('两次输入的密码不一致'))
+          return
+        }
+        callback()
+      },
+      trigger: 'blur',
+    },
+  ],
+}
 
-function fillAccount(username: string) {
-  form.username = username
-  form.password = '123456'
+function openPasswordDialog() {
+  passwordForm.username = form.username.trim()
+  passwordForm.oldPassword = ''
+  passwordForm.newPassword = ''
+  passwordForm.confirmPassword = ''
+  passwordDialogVisible.value = true
+}
+
+async function submitPasswordChange() {
+  if (!passwordFormRef.value) {
+    return
+  }
+  try {
+    await passwordFormRef.value.validate()
+  } catch {
+    return
+  }
+
+  changing.value = true
+  try {
+    await changePasswordByLogin({
+      username: passwordForm.username.trim(),
+      oldPassword: passwordForm.oldPassword,
+      newPassword: passwordForm.newPassword,
+    })
+    ElMessage.success('密码修改成功，请使用新密码登录')
+    passwordDialogVisible.value = false
+    form.username = passwordForm.username.trim()
+    form.password = ''
+  } catch {
+    // 错误提示由请求拦截器统一处理
+  } finally {
+    changing.value = false
+  }
 }
 
 async function submit() {
@@ -45,6 +105,11 @@ async function submit() {
   loading.value = true
   try {
     await auth.login(form.username.trim(), form.password)
+    if (auth.mustChangePassword) {
+      ElMessage.warning('当前为初始密码，请先修改密码')
+      await router.replace('/change-password')
+      return
+    }
     ElMessage.success('登录成功')
     const redirect = route.query.redirect
     await router.replace(typeof redirect === 'string' ? redirect : '/dashboard')
@@ -90,21 +155,37 @@ async function submit() {
         </el-form-item>
       </el-form>
 
-      <div class="demo-box">
-        <div class="demo-title">演示工号（密码均为 123456）</div>
-        <div class="demo-list">
-          <el-button
-            v-for="item in demoAccounts"
-            :key="item.username"
-            link
-            type="primary"
-            @click="fillAccount(item.username)"
-          >
-            {{ item.label }} {{ item.username }}
-          </el-button>
-        </div>
+      <div class="helper-row">
+        <el-button link type="primary" @click="openPasswordDialog">修改密码</el-button>
       </div>
     </div>
+
+    <el-dialog v-model="passwordDialogVisible" title="修改登录密码" width="420px" destroy-on-close>
+      <el-form ref="passwordFormRef" :model="passwordForm" :rules="passwordRules" label-width="80px">
+        <el-form-item label="工号" prop="username">
+          <el-input v-model="passwordForm.username" placeholder="请输入工号" />
+        </el-form-item>
+        <el-form-item label="原密码" prop="oldPassword">
+          <el-input v-model="passwordForm.oldPassword" type="password" show-password placeholder="请输入原密码" />
+        </el-form-item>
+        <el-form-item label="新密码" prop="newPassword">
+          <el-input v-model="passwordForm.newPassword" type="password" show-password placeholder="6-10 位字母与数字" />
+        </el-form-item>
+        <el-form-item label="确认密码" prop="confirmPassword">
+          <el-input
+            v-model="passwordForm.confirmPassword"
+            type="password"
+            show-password
+            placeholder="请再次输入新密码"
+            @keyup.enter="submitPasswordChange"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="passwordDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="changing" @click="submitPasswordChange">确认修改</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -169,25 +250,9 @@ async function submit() {
   width: 100%;
 }
 
-.demo-box {
-  margin-top: 8px;
-  padding-top: 16px;
-  border-top: 1px dashed #e5e7eb;
-}
-
-.demo-title {
-  font-size: 12px;
-  color: #9ca3af;
-}
-
-.demo-list {
+.helper-row {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  margin-top: 8px;
-}
-
-.demo-list :deep(.el-button) {
-  font-size: 12px;
+  justify-content: flex-end;
+  margin-top: -4px;
 }
 </style>

@@ -6,6 +6,7 @@ import com.shopeasy.common.BizException;
 import com.shopeasy.common.PageResult;
 import com.shopeasy.module.store.Store;
 import com.shopeasy.module.store.mapper.StoreMapper;
+import com.shopeasy.module.user.dto.EmployeeCreateRequest;
 import com.shopeasy.module.user.dto.EmployeeUpdateRequest;
 import com.shopeasy.module.user.dto.UserRequest;
 import com.shopeasy.module.user.dto.UserView;
@@ -17,6 +18,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -81,10 +84,9 @@ public class UserService {
             throw new BizException("超级管理员只能有一个");
         }
 
-        String password = request.getPassword();
-        if (!StringUtils.hasText(password)) {
-            throw new BizException("请设置登录密码");
-        }
+        String password = StringUtils.hasText(request.getPassword())
+                ? request.getPassword()
+                : "123456";
         validatePassword(password);
         Long storeId = resolveStoreId(role, request.getStoreId());
 
@@ -140,13 +142,62 @@ public class UserService {
     /**
      * 员工管理：仅修改基础信息，不涉及角色与密码。
      */
+    /**
+     * 员工管理新增员工：工号按「入职年月 + 4 位序号」自动生成，初始密码 123456。
+     */
+    @Transactional
+    public UserView createEmployee(EmployeeCreateRequest request) {
+        Role role = requireRole(request.getRoleId());
+        if (SUPER_ADMIN_CODE.equals(role.getCode())) {
+            throw new BizException("超级管理员只能有一个");
+        }
+        validateStatus(request.getStatus());
+        Long storeId = resolveStoreId(role, request.getStoreId());
+
+        Employee employee = new Employee();
+        employee.setName(request.getName().trim());
+        employee.setPhone(trimToNull(request.getPhone()));
+        employee.setJobTitle(trimToNull(request.getJobTitle()));
+        employee.setUsername(generateEmployeeNo());
+        employee.setPasswordHash(passwordEncoder.encode("123456"));
+        employee.setRoleId(role.getId());
+        employee.setStoreId(storeId);
+        employee.setStatus(request.getStatus() == null ? 1 : request.getStatus());
+        employeeMapper.insert(employee);
+        return UserView.of(employee, role, storeName(storeId));
+    }
+
+    private String generateEmployeeNo() {
+        String prefix = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMM"));
+        Employee latest = employeeMapper.selectOne(new LambdaQueryWrapper<Employee>()
+                .likeRight(Employee::getUsername, prefix)
+                .orderByDesc(Employee::getUsername)
+                .last("limit 1"));
+        int sequence = 1;
+        if (latest != null) {
+            try {
+                sequence = Integer.parseInt(latest.getUsername().substring(prefix.length())) + 1;
+            } catch (NumberFormatException ignored) {
+                sequence = 1;
+            }
+        }
+        return prefix + String.format("%04d", sequence);
+    }
+
+    private void validateStatus(Integer status) {
+        if (status != null && status != 0 && status != 1 && status != 2 && status != 3) {
+            throw new BizException("员工状态不正确");
+        }
+    }
+
     @Transactional
     public void updateProfile(Long id, EmployeeUpdateRequest request) {
         Employee employee = requireEmployee(id);
         Role role = requireRole(employee.getRoleId());
 
+        validateStatus(request.getStatus());
         if (SUPER_ADMIN_CODE.equals(role.getCode()) && request.getStatus() != null && request.getStatus() == 0) {
-            throw new BizException("超级管理员账号不可停用");
+            throw new BizException("超级管理员账号不可设为离职");
         }
 
         employee.setName(request.getName().trim());

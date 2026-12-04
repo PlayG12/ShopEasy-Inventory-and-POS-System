@@ -7,6 +7,7 @@ interface AuthState {
   token: string
   user: SysUser | null
   verified: boolean
+  mustChangePassword: boolean
 }
 
 export const useAuthStore = defineStore('auth', {
@@ -14,6 +15,7 @@ export const useAuthStore = defineStore('auth', {
     token: getToken(),
     user: getStoredUser<SysUser>(),
     verified: false,
+    mustChangePassword: false,
   }),
 
   getters: {
@@ -26,6 +28,7 @@ export const useAuthStore = defineStore('auth', {
       const result = await loginApi(username, password)
       this.token = result.token
       this.user = result.user
+      this.mustChangePassword = result.mustChangePassword
       this.verified = true
       setToken(result.token)
       setStoredUser(result.user)
@@ -35,11 +38,12 @@ export const useAuthStore = defineStore('auth', {
       if (!this.token) {
         return null
       }
-      const user = await fetchMe()
-      this.user = user
+      const result = await fetchMe()
+      this.user = result.user
+      this.mustChangePassword = result.mustChangePassword
       this.verified = true
-      setStoredUser(user)
-      return user
+      setStoredUser(result.user)
+      return result.user
     },
 
     async ensureSession() {
@@ -56,6 +60,7 @@ export const useAuthStore = defineStore('auth', {
       this.token = ''
       this.user = null
       this.verified = false
+      this.mustChangePassword = false
       clearSession()
     },
   },

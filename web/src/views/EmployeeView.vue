@@ -2,12 +2,20 @@
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import { Refresh, Search } from '@element-plus/icons-vue'
-import { fetchEmployees, updateEmployee } from '../api/employee'
+import { Refresh, Search, Plus } from '@element-plus/icons-vue'
+import { createEmployee, fetchEmployees, updateEmployee } from '../api/employee'
 import { fetchStores } from '../api/store'
-import type { EmployeePayload, Store, SysUser } from '../api/types'
+import { fetchRoles } from '../api/user'
+import type {
+  EmployeeCreatePayload,
+  EmployeePayload,
+  Role,
+  Store,
+  SysUser,
+} from '../api/types'
 
 const stores = ref<Store[]>([])
+const roles = ref<Role[]>([])
 const employees = ref<SysUser[]>([])
 const loading = ref(false)
 const submitting = ref(false)
@@ -23,6 +31,22 @@ const editingUser = ref<SysUser | null>(null)
 const formRef = ref<FormInstance>()
 const form = reactive<EmployeePayload>(emptyForm())
 
+const createVisible = ref(false)
+const creating = ref(false)
+const createFormRef = ref<FormInstance>()
+const createForm = reactive<EmployeeCreatePayload>(emptyCreateForm())
+
+const statusOptions = [
+  { value: 1, label: '在职', type: 'success' as const },
+  { value: 2, label: '请假', type: 'warning' as const },
+  { value: 3, label: '出差', type: 'primary' as const },
+  { value: 0, label: '离职', type: 'info' as const },
+]
+
+const assignableRoles = computed(() => roles.value.filter((item) => item.code !== 'SUPER_ADMIN'))
+const createRole = computed(() => roles.value.find((item) => item.id === createForm.roleId))
+const createNeedsStore = computed(() => createRole.value?.category === 'USER')
+
 const isUserRole = computed(() => editingUser.value?.roleCategory === 'USER')
 const isSuperAdmin = computed(() => editingUser.value?.roleCode === 'SUPER_ADMIN')
 
@@ -30,8 +54,25 @@ const rules: FormRules = {
   name: [{ required: true, message: '请输入姓名', trigger: 'blur' }],
 }
 
+const createRules: FormRules = {
+  name: [{ required: true, message: '请输入姓名', trigger: 'blur' }],
+  roleId: [{ required: true, message: '请选择角色', trigger: 'change' }],
+}
+
 function emptyForm(): EmployeePayload {
   return { name: '', phone: '', jobTitle: '', storeId: null, status: 1 }
+}
+
+function emptyCreateForm(): EmployeeCreatePayload {
+  return { name: '', phone: '', jobTitle: '', roleId: undefined as unknown as number, storeId: null, status: 1 }
+}
+
+function statusLabel(value: number) {
+  return statusOptions.find((item) => item.value === value)?.label ?? '在职'
+}
+
+function statusType(value: number) {
+  return statusOptions.find((item) => item.value === value)?.type ?? 'success'
 }
 
 async function loadStores() {
@@ -39,6 +80,14 @@ async function loadStores() {
     stores.value = await fetchStores()
   } catch {
     stores.value = []
+  }
+}
+
+async function loadRoles() {
+  try {
+    roles.value = await fetchRoles()
+  } catch {
+    roles.value = []
   }
 }
 
@@ -63,6 +112,7 @@ async function loadEmployees() {
 
 onMounted(() => {
   void loadStores()
+  void loadRoles()
   void loadEmployees()
 })
 
@@ -135,6 +185,56 @@ async function submitForm() {
   }
 }
 
+function openCreate() {
+  Object.assign(createForm, emptyCreateForm())
+  createVisible.value = true
+  void nextTick(() => createFormRef.value?.clearValidate())
+}
+
+function handleCreateRoleChange() {
+  if (!createNeedsStore.value) {
+    createForm.storeId = null
+  }
+}
+
+async function submitCreate() {
+  if (!createFormRef.value) {
+    return
+  }
+  try {
+    await createFormRef.value.validate()
+  } catch {
+    return
+  }
+  if (!createForm.roleId) {
+    ElMessage.warning('请选择角色')
+    return
+  }
+  if (createNeedsStore.value && !createForm.storeId) {
+    ElMessage.warning('请选择所属门店')
+    return
+  }
+
+  creating.value = true
+  try {
+    const created = await createEmployee({
+      name: createForm.name,
+      phone: createForm.phone,
+      jobTitle: createForm.jobTitle,
+      roleId: createForm.roleId,
+      storeId: createNeedsStore.value ? createForm.storeId : null,
+      status: createForm.status,
+    })
+    ElMessage.success(`新增成功，工号 ${created.username}，初始密码 123456`)
+    createVisible.value = false
+    await loadEmployees()
+  } catch {
+    // 错误提示由请求拦截器统一处理
+  } finally {
+    creating.value = false
+  }
+}
+
 function formatTime(value: string) {
   return value ? value.replace('T', ' ').slice(0, 16) : ''
 }
@@ -142,6 +242,10 @@ function formatTime(value: string) {
 
 <template>
   <div class="page">
+    <div class="page-header">
+      <el-button type="primary" :icon="Plus" @click="openCreate">新增员工</el-button>
+    </div>
+
     <el-card shadow="never" class="business-card">
       <el-form inline @submit.prevent>
         <el-form-item label="关键字">
@@ -186,10 +290,10 @@ function formatTime(value: string) {
         <el-table-column label="所属门店" width="150">
           <template #default="{ row }">{{ row.storeName || '总部' }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="90" align="center">
+        <el-table-column label="状态" width="100" align="center">
           <template #default="{ row }">
-            <el-tag :type="row.status === 1 ? 'success' : 'info'" effect="plain">
-              {{ row.status === 1 ? '启用' : '禁用' }}
+            <el-tag :type="statusType(row.status)" effect="plain">
+              {{ statusLabel(row.status) }}
             </el-tag>
           </template>
         </el-table-column>
@@ -246,20 +350,75 @@ function formatTime(value: string) {
           <div v-if="!isUserRole" class="form-tip">管理员不归属具体门店</div>
         </el-form-item>
         <el-form-item label="状态">
-          <el-switch
-            v-model="form.status"
-            :active-value="1"
-            :inactive-value="0"
-            :disabled="isSuperAdmin"
-            active-text="启用"
-            inactive-text="禁用"
-          />
+          <el-select v-model="form.status" style="width: 100%" :disabled="isSuperAdmin">
+            <el-option
+              v-for="item in statusOptions"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+          <div v-if="isSuperAdmin" class="form-tip">超级管理员不可设为离职</div>
         </el-form-item>
       </el-form>
 
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="submitting" @click="submitForm">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="createVisible" title="新增员工" width="560px" destroy-on-close>
+      <el-form ref="createFormRef" :model="createForm" :rules="createRules" label-width="90px">
+        <el-form-item label="工号">
+          <el-input model-value="提交后自动生成" disabled />
+          <div class="form-tip">格式为「入职年月 + 4 位序号」，与现有工号一致</div>
+        </el-form-item>
+        <el-form-item label="角色" prop="roleId">
+          <el-select
+            v-model="createForm.roleId"
+            placeholder="请选择角色"
+            style="width: 100%"
+            @change="handleCreateRoleChange"
+          >
+            <el-option v-for="item in assignableRoles" :key="item.id" :label="item.name" :value="item.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="姓名" prop="name">
+          <el-input v-model="createForm.name" placeholder="员工姓名" maxlength="50" />
+        </el-form-item>
+        <el-form-item label="手机号">
+          <el-input v-model="createForm.phone" placeholder="可选" maxlength="11" />
+        </el-form-item>
+        <el-form-item label="职务">
+          <el-input v-model="createForm.jobTitle" placeholder="如 店长 / 收银员 / 理货员" />
+        </el-form-item>
+        <el-form-item v-if="createNeedsStore" label="所属门店" required>
+          <el-select v-model="createForm.storeId" placeholder="请选择门店" style="width: 100%">
+            <el-option v-for="item in stores" :key="item.id" :label="item.name" :value="item.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-else-if="createForm.roleId" label="所属门店">
+          <el-input model-value="管理员不归属具体门店" disabled />
+        </el-form-item>
+        <el-form-item label="状态">
+          <el-select v-model="createForm.status" style="width: 100%">
+            <el-option
+              v-for="item in statusOptions"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </el-form-item>
+        <div class="form-tip" style="margin-left: 90px">
+          初始密码为 123456，员工首次登录后需修改密码。
+        </div>
+      </el-form>
+
+      <template #footer>
+        <el-button @click="createVisible = false">取消</el-button>
+        <el-button type="primary" :loading="creating" @click="submitCreate">确认新增</el-button>
       </template>
     </el-dialog>
   </div>

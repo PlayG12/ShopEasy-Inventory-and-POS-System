@@ -16,7 +16,7 @@ public class UserRequest {
     private String username;
 
     /**
-     * 新增时必填；编辑时留空表示不修改。
+     * 新增时可不填，默认使用初始密码 123456；编辑时留空表示不修改。
      */
     private String password;
 

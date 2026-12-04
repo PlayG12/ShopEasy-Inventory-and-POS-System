@@ -157,10 +157,6 @@ async function submitForm() {
   }
 
   const password = form.password?.trim() ?? ''
-  if (editingId.value === null && password.length === 0) {
-    ElMessage.warning('请设置初始密码')
-    return
-  }
   if (password.length > 0 && (password.length < 6 || password.length > 32)) {
     ElMessage.warning('密码长度需为 6-32 位')
     return
@@ -383,14 +379,18 @@ function formatTime(value: string) {
           </el-select>
         </el-form-item>
 
-        <el-form-item label="登录密码">
+        <el-form-item v-if="editingId !== null" label="登录密码">
           <el-input
             v-model="form.password"
             type="password"
             show-password
             autocomplete="new-password"
-            :placeholder="editingId === null ? '至少 6 位' : '留空则不修改'"
+            placeholder="留空则不修改"
           />
+        </el-form-item>
+        <el-form-item v-else label="初始密码">
+          <el-input model-value="123456" disabled />
+          <div class="form-tip">新增用户使用默认密码 123456，首次登录需修改</div>
         </el-form-item>
 
         <el-form-item label="状态">

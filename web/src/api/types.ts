@@ -319,6 +319,21 @@ export interface SysUser {
 export interface LoginResult {
   token: string
   user: SysUser
+  mustChangePassword: boolean
+}
+
+export interface AuthMeResult {
+  user: SysUser
+  mustChangePassword: boolean
+}
+
+export interface ChangePasswordPayload {
+  oldPassword: string
+  newPassword: string
+}
+
+export interface PublicChangePasswordPayload extends ChangePasswordPayload {
+  username: string
 }
 
 export interface UserPayload {
@@ -344,6 +359,15 @@ export interface EmployeePayload {
   name: string
   phone?: string
   jobTitle?: string
+  storeId: number | null
+  status: number
+}
+
+export interface EmployeeCreatePayload {
+  name: string
+  phone?: string
+  jobTitle?: string
+  roleId: number
   storeId: number | null
   status: number
 }

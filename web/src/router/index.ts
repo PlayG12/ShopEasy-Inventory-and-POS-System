@@ -13,6 +13,12 @@ const router = createRouter({
       meta: { title: '登录' },
     },
     {
+      path: '/change-password',
+      name: 'change-password',
+      component: () => import('../views/ChangePasswordView.vue'),
+      meta: { title: '修改初始密码' },
+    },
+    {
       path: '/',
       component: () => import('../layout/MainLayout.vue'),
       redirect: '/dashboard',
@@ -92,7 +98,7 @@ router.beforeEach(async (to) => {
     }
     try {
       await auth.ensureSession()
-      return '/dashboard'
+      return auth.mustChangePassword ? '/change-password' : '/dashboard'
     } catch {
       auth.logout()
       return true
@@ -108,6 +114,13 @@ router.beforeEach(async (to) => {
   } catch {
     auth.logout()
     return { path: '/login', query: { redirect: to.fullPath } }
+  }
+
+  if (auth.mustChangePassword && to.path !== '/change-password') {
+    return '/change-password'
+  }
+  if (!auth.mustChangePassword && to.path === '/change-password') {
+    return '/dashboard'
   }
 
   const roles = to.meta.roles as string[] | undefined

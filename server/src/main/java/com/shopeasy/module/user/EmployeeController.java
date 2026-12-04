@@ -2,12 +2,14 @@ package com.shopeasy.module.user;
 
 import com.shopeasy.common.ApiResponse;
 import com.shopeasy.common.PageResult;
+import com.shopeasy.module.user.dto.EmployeeCreateRequest;
 import com.shopeasy.module.user.dto.EmployeeUpdateRequest;
 import com.shopeasy.module.user.dto.UserView;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -31,6 +33,11 @@ public class EmployeeController {
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) Long storeId) {
         return ApiResponse.ok(userService.page(page, size, keyword, null, storeId));
+    }
+
+    @PostMapping
+    public ApiResponse<UserView> create(@Valid @RequestBody EmployeeCreateRequest request) {
+        return ApiResponse.ok(userService.createEmployee(request));
     }
 
     @PutMapping("/{id}")
