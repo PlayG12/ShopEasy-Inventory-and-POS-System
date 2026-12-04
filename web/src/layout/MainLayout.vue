@@ -1,32 +1,58 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessageBox } from 'element-plus'
 import {
+  Avatar,
   DataAnalysis,
   Goods,
-  Setting,
+  Shop,
   ShoppingCart,
   Tickets,
   TrendCharts,
   User,
+  UserFilled,
   Van,
 } from '@element-plus/icons-vue'
+import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
 
 const menuItems = [
   { path: '/dashboard', label: '经营概览', icon: DataAnalysis },
-  { path: '/pos', label: '收银台', icon: ShoppingCart },
+  { path: '/pos', label: '收银台', icon: ShoppingCart, roles: ['STORE_MANAGER', 'CASHIER'] },
   { path: '/products', label: '商品管理', icon: Goods },
   { path: '/purchases', label: '采购入库', icon: Van },
   { path: '/inventory', label: '库存流水', icon: Tickets },
   { path: '/members', label: '会员管理', icon: User },
   { path: '/reports', label: '经营报表', icon: TrendCharts },
-  { path: '/settings', label: '系统设置', icon: Setting },
+  { path: '/users', label: '用户与角色', icon: UserFilled, roles: ['SUPER_ADMIN', 'SYSTEM_ADMIN'] },
+  { path: '/stores', label: '门店管理', icon: Shop, roles: ['SUPER_ADMIN', 'SYSTEM_ADMIN', 'STORE_MANAGER'] },
+  { path: '/employees', label: '员工管理', icon: Avatar, roles: ['SUPER_ADMIN', 'SYSTEM_ADMIN'] },
 ]
+
+const visibleMenuItems = computed(() =>
+  menuItems.filter((item) => !item.roles || (auth.user && item.roles.includes(auth.user.roleCode))),
+)
 
 const pageTitle = computed(() => (route.meta.title as string | undefined) ?? 'ShopEasy')
 const today = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'full' }).format(new Date())
+
+async function handleLogout() {
+  try {
+    await ElMessageBox.confirm('确定退出登录吗？', '退出确认', {
+      type: 'warning',
+      confirmButtonText: '退出',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  auth.logout()
+  await router.replace('/login')
+}
 </script>
 
 <template>
@@ -48,7 +74,7 @@ const today = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'full' }).format(new
         text-color="#cbd5e1"
         active-text-color="#ffffff"
       >
-        <el-menu-item v-for="item in menuItems" :key="item.path" :index="item.path">
+        <el-menu-item v-for="item in visibleMenuItems" :key="item.path" :index="item.path">
           <el-icon><component :is="item.icon" /></el-icon>
           <span>{{ item.label }}</span>
         </el-menu-item>
@@ -62,7 +88,14 @@ const today = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'full' }).format(new
         <div class="topbar-title">{{ pageTitle }}</div>
         <div class="topbar-right">
           <span class="topbar-date">{{ today }}</span>
-          <el-tag type="success" effect="plain">演示门店</el-tag>
+          <el-tag v-if="auth.user?.storeName" type="success" effect="plain">{{ auth.user.storeName }}</el-tag>
+          <el-tag v-else-if="auth.isAdmin" type="info" effect="plain">总部</el-tag>
+          <el-divider direction="vertical" />
+          <span class="topbar-user">
+            {{ auth.user?.name }}
+            <span class="topbar-role">（{{ auth.user?.roleName }}）</span>
+          </span>
+          <el-button link type="danger" @click="handleLogout">退出登录</el-button>
         </div>
       </el-header>
 
@@ -167,6 +200,15 @@ const today = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'full' }).format(new
 .topbar-date {
   font-size: 13px;
   color: #6b7280;
+}
+
+.topbar-user {
+  font-size: 13px;
+  color: #374151;
+}
+
+.topbar-role {
+  color: #9ca3af;
 }
 
 .main-content {

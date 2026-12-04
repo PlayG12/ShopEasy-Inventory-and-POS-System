@@ -7,6 +7,8 @@ import java.time.LocalDateTime;
 
 public record ProductView(
         Long id,
+        Long storeId,
+        String storeName,
         String sku,
         String barcode,
         String name,
@@ -22,9 +24,11 @@ public record ProductView(
         LocalDateTime createdAt
 ) {
 
-    public static ProductView of(Product product, String categoryName) {
+    public static ProductView of(Product product, String categoryName, String storeName) {
         return new ProductView(
                 product.getId(),
+                product.getStoreId(),
+                storeName,
                 product.getSku(),
                 product.getBarcode(),
                 product.getName(),

@@ -15,6 +15,11 @@ public class Product {
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    /**
+     * 所属门店。
+     */
+    private Long storeId;
+
     private String sku;
 
     private String barcode;

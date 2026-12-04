@@ -10,6 +10,11 @@ import java.math.BigDecimal;
 @Data
 public class ProductRequest {
 
+    /**
+     * 所属门店；管理员新增时必须指定，门店用户由后端自动取本店。
+     */
+    private Long storeId;
+
     @NotBlank(message = "商品编码不能为空")
     private String sku;
 

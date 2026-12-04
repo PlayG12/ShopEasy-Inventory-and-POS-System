@@ -1,19 +1,25 @@
 <script setup lang="ts">
-import { nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
-import { createProduct, deleteProduct, fetchCategories, fetchProducts, updateProduct } from '../api/product'
-import type { Category, Product, ProductPayload } from '../api/types'
+import { createCategory, createProduct, deleteCategory, deleteProduct, fetchCategories, fetchProducts, updateProduct } from '../api/product'
+import { fetchStores } from '../api/store'
+import { useAuthStore } from '../stores/auth'
+import type { Category, Product, ProductPayload, Store } from '../api/types'
+
+const auth = useAuthStore()
 
 const loading = ref(false)
 const submitting = ref(false)
 const products = ref<Product[]>([])
 const categories = ref<Category[]>([])
+const stores = ref<Store[]>([])
 const total = ref(0)
 
 const keyword = ref('')
 const categoryId = ref<number | undefined>(undefined)
+const storeId = ref<number | undefined>(undefined)
 const page = ref(1)
 const pageSize = ref(10)
 
@@ -22,7 +28,14 @@ const editingId = ref<number | null>(null)
 const formRef = ref<FormInstance>()
 const form = reactive<ProductPayload>(emptyForm())
 
+const categoryDialogVisible = ref(false)
+const categoryName = ref('')
+const categorySubmitting = ref(false)
+const categoryDeletingId = ref<number | null>(null)
+const canManageCategories = computed(() => auth.isAdmin || auth.user?.roleCode === 'STORE_MANAGER')
+
 const rules: FormRules = {
+  storeId: [{ required: true, message: '请选择所属门店', trigger: 'change' }],
   sku: [{ required: true, message: '请输入商品编码', trigger: 'blur' }],
   name: [{ required: true, message: '请输入商品名称', trigger: 'blur' }],
   categoryId: [{ required: true, message: '请选择商品分类', trigger: 'change' }],
@@ -33,6 +46,7 @@ const rules: FormRules = {
 
 function emptyForm(): ProductPayload {
   return {
+    storeId: auth.isAdmin ? null : (auth.user?.storeId ?? null),
     sku: '',
     barcode: '',
     name: '',
@@ -46,11 +60,22 @@ function emptyForm(): ProductPayload {
   }
 }
 
-async function loadCategories() {
+async function loadCategories(targetStoreId?: number) {
   try {
-    categories.value = await fetchCategories()
+    categories.value = await fetchCategories(auth.isAdmin ? targetStoreId : undefined)
   } catch {
     categories.value = []
+  }
+}
+
+async function loadStores() {
+  if (!auth.isAdmin) {
+    return
+  }
+  try {
+    stores.value = await fetchStores()
+  } catch {
+    stores.value = []
   }
 }
 
@@ -62,6 +87,7 @@ async function loadProducts() {
       size: pageSize.value,
       keyword: keyword.value.trim() || undefined,
       categoryId: categoryId.value,
+      storeId: auth.isAdmin ? storeId.value : undefined,
     })
     products.value = result.records
     total.value = result.total
@@ -75,6 +101,7 @@ async function loadProducts() {
 
 onMounted(() => {
   void loadCategories()
+  void loadStores()
   void loadProducts()
 })
 
@@ -86,8 +113,27 @@ function handleSearch() {
 function handleReset() {
   keyword.value = ''
   categoryId.value = undefined
+  storeId.value = undefined
   page.value = 1
+  void loadCategories()
   void loadProducts()
+}
+
+function handleStoreFilterChange() {
+  categoryId.value = undefined
+  form.categoryId = null
+  page.value = 1
+  void loadCategories(storeId.value)
+  void loadProducts()
+}
+
+function handleFormStoreChange(value: number | null) {
+  form.categoryId = null
+  void loadCategories(value ?? undefined)
+}
+
+function handleProductDialogClosed() {
+  void loadCategories(auth.isAdmin ? storeId.value : undefined)
 }
 
 function handlePageChange(value: number) {
@@ -104,13 +150,71 @@ function handleSizeChange(value: number) {
 function openCreate() {
   editingId.value = null
   Object.assign(form, emptyForm())
+  void loadCategories(auth.isAdmin ? storeId.value : undefined)
   dialogVisible.value = true
   void nextTick(() => formRef.value?.clearValidate())
+}
+
+function openCategoryCreate() {
+  categoryName.value = ''
+  categoryDialogVisible.value = true
+}
+
+async function submitCategory() {
+  const name = categoryName.value.trim()
+  if (!name) {
+    ElMessage.warning('请输入分类名称')
+    return
+  }
+
+  categorySubmitting.value = true
+  try {
+    await createCategory({ name, storeId: auth.isAdmin ? storeId.value ?? null : null })
+    ElMessage.success('分类已新增')
+    categoryName.value = ''
+    await loadCategories(auth.isAdmin ? storeId.value : undefined)
+  } catch {
+    // 错误提示由请求拦截器统一处理
+  } finally {
+    categorySubmitting.value = false
+  }
+}
+
+async function handleDeleteCategory(category: Category) {
+  try {
+    await ElMessageBox.confirm(`确定删除分类「${category.name}」吗？`, '删除分类', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+
+  categoryDeletingId.value = category.id
+  try {
+    await deleteCategory(category.id)
+    ElMessage.success('分类已删除')
+    if (categoryId.value === category.id) {
+      categoryId.value = undefined
+      page.value = 1
+      void loadProducts()
+    }
+    if (form.categoryId === category.id) {
+      form.categoryId = null
+    }
+    await loadCategories(auth.isAdmin ? storeId.value : undefined)
+  } catch {
+    // 分类下有商品时由接口返回提示
+  } finally {
+    categoryDeletingId.value = null
+  }
 }
 
 function openEdit(product: Product) {
   editingId.value = product.id
   Object.assign(form, {
+    storeId: product.storeId,
     sku: product.sku,
     barcode: product.barcode ?? '',
     name: product.name,
@@ -122,6 +226,7 @@ function openEdit(product: Product) {
     status: product.status,
     remark: product.remark ?? '',
   })
+  void loadCategories(auth.isAdmin ? product.storeId : undefined)
   dialogVisible.value = true
   void nextTick(() => formRef.value?.clearValidate())
 }
@@ -185,11 +290,10 @@ async function handleDelete(product: Product) {
 <template>
   <div class="page">
     <div class="page-header">
-      <div>
-        <h2 class="page-title">商品管理</h2>
-        <p class="page-subtitle">维护商品主数据；库存变动请通过采购、销售或盘点产生。</p>
+      <div class="page-actions">
+        <el-button v-if="canManageCategories" :icon="Plus" @click="openCategoryCreate">分类管理</el-button>
+        <el-button type="primary" :icon="Plus" @click="openCreate">新增商品</el-button>
       </div>
-      <el-button type="primary" :icon="Plus" @click="openCreate">新增商品</el-button>
     </div>
 
     <el-card shadow="never" class="business-card">
@@ -209,6 +313,11 @@ async function handleDelete(product: Product) {
             <el-option v-for="item in categories" :key="item.id" :label="item.name" :value="item.id" />
           </el-select>
         </el-form-item>
+        <el-form-item v-if="auth.isAdmin" label="门店">
+          <el-select v-model="storeId" placeholder="全部门店" clearable style="width: 170px" @change="handleStoreFilterChange">
+            <el-option v-for="item in stores" :key="item.id" :label="item.name" :value="item.id" />
+          </el-select>
+        </el-form-item>
         <el-form-item>
           <el-button type="primary" :icon="Search" @click="handleSearch">查询</el-button>
           <el-button :icon="Refresh" @click="handleReset">重置</el-button>
@@ -218,6 +327,7 @@ async function handleDelete(product: Product) {
 
     <el-card shadow="never" class="business-card">
       <el-table v-loading="loading" :data="products" stripe>
+        <el-table-column v-if="auth.isAdmin" prop="storeName" label="门店" width="130" />
         <el-table-column prop="sku" label="商品编码" width="130" />
         <el-table-column prop="name" label="商品名称" min-width="180" show-overflow-tooltip />
         <el-table-column prop="categoryName" label="分类" width="110" />
@@ -269,8 +379,18 @@ async function handleDelete(product: Product) {
       :title="editingId === null ? '新增商品' : '编辑商品'"
       width="620px"
       destroy-on-close
+      @closed="handleProductDialogClosed"
     >
       <el-form ref="formRef" :model="form" :rules="rules" label-width="90px">
+        <el-form-item v-if="auth.isAdmin" label="所属门店" prop="storeId">
+          <el-select v-model="form.storeId" placeholder="请选择门店" style="width: 100%" @change="handleFormStoreChange">
+            <el-option v-for="item in stores" :key="item.id" :label="item.name" :value="item.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-else label="所属门店">
+          <el-input :model-value="auth.user?.storeName || '—'" disabled />
+        </el-form-item>
+
         <el-row :gutter="16">
           <el-col :span="12">
             <el-form-item label="商品编码" prop="sku">
@@ -339,10 +459,59 @@ async function handleDelete(product: Product) {
         <el-button type="primary" :loading="submitting" @click="submitForm">保存</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="categoryDialogVisible" title="商品分类管理" width="520px">
+      <div class="category-add">
+        <el-input
+          v-model="categoryName"
+          maxlength="50"
+          show-word-limit
+          placeholder="输入新分类名称，如 冷冻食品"
+          @keyup.enter="submitCategory"
+        />
+        <el-button type="primary" :loading="categorySubmitting" @click="submitCategory">新增</el-button>
+      </div>
+
+      <el-table :data="categories" size="small" max-height="300" class="category-table">
+        <el-table-column prop="name" label="分类名称" />
+        <el-table-column prop="sort" label="排序" width="80" align="center" />
+        <el-table-column label="操作" width="90" align="center">
+          <template #default="{ row }">
+            <el-button
+              link
+              type="danger"
+              :loading="categoryDeletingId === row.id"
+              @click="handleDeleteCategory(row)"
+            >
+              删除
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <template #footer>
+        <el-button @click="categoryDialogVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
+.page-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.category-add {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.category-table {
+  width: 100%;
+}
+
 .pagination {
   display: flex;
   justify-content: flex-end;

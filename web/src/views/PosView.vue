@@ -2,8 +2,10 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Delete, Minus, Plus, Search } from '@element-plus/icons-vue'
+import { fetchMembers } from '../api/member'
 import { fetchCategories, fetchProducts } from '../api/product'
-import type { Category, Product } from '../api/types'
+import { submitCashPayment, submitMemberPayment } from '../api/pos'
+import type { Category, Member, Product } from '../api/types'
 import { useCartStore } from '../stores/cart'
 
 const cart = useCartStore()
@@ -14,7 +16,52 @@ const activeCategoryId = ref<number | undefined>(undefined)
 const keyword = ref('')
 const loading = ref(false)
 
+const payDialogVisible = ref(false)
+const paySubmitting = ref(false)
+const memberOptions = ref<Member[]>([])
+const memberLoading = ref(false)
+const selectedMemberId = ref<number | undefined>(undefined)
+const selectedMember = ref<Member | null>(null)
+const payType = ref<'BALANCE' | 'CASH' | 'MIXED'>('BALANCE')
+const balanceAmount = ref(0)
+const cashAmount = ref(0)
+
+const cashDialogVisible = ref(false)
+const cashSubmitting = ref(false)
+const cashReceived = ref(0)
+
 const totalAmountText = computed(() => cart.totalAmount.toFixed(2))
+const subtotal = computed(() => round2(cart.totalAmount))
+const memberDiscount = computed(() =>
+  selectedMember.value?.discount == null ? 1 : Number(selectedMember.value.discount),
+)
+const payableAmount = computed(() => round2(subtotal.value * memberDiscount.value))
+const memberBalance = computed(() => Number(selectedMember.value?.balance ?? 0))
+const memberCashChange = computed(() =>
+  payType.value === 'CASH' ? Math.max(0, round2(cashAmount.value - payableAmount.value)) : 0,
+)
+const mixedCash = computed(() => Math.max(0, round2(payableAmount.value - balanceAmount.value)))
+const cashPayable = computed(() => round2(cart.totalAmount))
+const ordinaryCashChange = computed(() => Math.max(0, round2(cashReceived.value - cashPayable.value)))
+const canSubmitCash = computed(() => cart.items.length > 0 && cashReceived.value >= cashPayable.value)
+const canSubmitPayment = computed(() => {
+  if (!selectedMember.value || cart.items.length === 0) {
+    return false
+  }
+  if (payType.value === 'BALANCE') {
+    return memberBalance.value >= payableAmount.value
+  }
+  if (payType.value === 'CASH') {
+    return cashAmount.value >= payableAmount.value
+  }
+  return balanceAmount.value > 0
+    && balanceAmount.value <= memberBalance.value
+    && balanceAmount.value <= payableAmount.value
+})
+
+function round2(value: number) {
+  return Math.round(value * 100) / 100
+}
 
 async function loadCategories() {
   try {
@@ -68,7 +115,134 @@ function handleCheckout() {
     ElMessage.warning('购物车为空')
     return
   }
-  ElMessage.info('销售结算接口待接入，当前已完成选品与购物车')
+  cashReceived.value = round2(cart.totalAmount)
+  cashDialogVisible.value = true
+}
+
+async function confirmCashPayment() {
+  if (!canSubmitCash.value) {
+    ElMessage.warning('现金收款金额不足')
+    return
+  }
+
+  cashSubmitting.value = true
+  try {
+    const result = await submitCashPayment({
+      items: cart.items.map((item) => ({ productId: item.productId, quantity: item.quantity })),
+      cashAmount: round2(cashReceived.value),
+    })
+    ElMessage.success(
+      `支付成功，账单 ${result.billNo}` + (result.cashChange > 0 ? `，找零 ¥${result.cashChange.toFixed(2)}` : ''),
+    )
+    cashDialogVisible.value = false
+    cart.clear()
+    void loadProducts()
+  } catch {
+    // 错误提示由请求拦截器统一处理
+  } finally {
+    cashSubmitting.value = false
+  }
+}
+
+async function searchMembers(query: string) {
+  memberLoading.value = true
+  try {
+    const result = await fetchMembers({
+      page: 1,
+      size: 20,
+      keyword: query.trim() || undefined,
+    })
+    const selected = selectedMember.value
+    memberOptions.value = result.records
+    if (selected && !memberOptions.value.some((item) => item.id === selected.id)) {
+      memberOptions.value = [selected, ...memberOptions.value]
+    }
+  } catch {
+    memberOptions.value = []
+  } finally {
+    memberLoading.value = false
+  }
+}
+
+function handleMemberChange(id?: number) {
+  selectedMember.value = memberOptions.value.find((item) => item.id === id) ?? null
+  if (!selectedMember.value) {
+    balanceAmount.value = 0
+    cashAmount.value = 0
+    return
+  }
+  payType.value = memberBalance.value >= payableAmount.value ? 'BALANCE' : 'CASH'
+  applyPayType()
+}
+
+function openMemberPayment() {
+  if (cart.items.length === 0) {
+    ElMessage.warning('购物车为空')
+    return
+  }
+  selectedMemberId.value = undefined
+  selectedMember.value = null
+  payType.value = 'BALANCE'
+  balanceAmount.value = 0
+  cashAmount.value = 0
+  payDialogVisible.value = true
+  void searchMembers('')
+}
+
+function applyPayType() {
+  if (payType.value === 'BALANCE') {
+    balanceAmount.value = payableAmount.value
+    cashAmount.value = 0
+  } else if (payType.value === 'CASH') {
+    balanceAmount.value = 0
+    cashAmount.value = payableAmount.value
+  } else {
+    balanceAmount.value = Math.min(memberBalance.value, payableAmount.value)
+    cashAmount.value = mixedCash.value
+  }
+}
+
+function handlePayTypeChange() {
+  applyPayType()
+}
+
+async function submitPayment() {
+  if (!selectedMember.value) {
+    ElMessage.warning('请选择会员')
+    return
+  }
+  if (!canSubmitPayment.value) {
+    ElMessage.warning('支付金额不正确，请检查余额或现金')
+    return
+  }
+
+  const balancePaid = payType.value === 'BALANCE'
+    ? payableAmount.value
+    : payType.value === 'MIXED' ? balanceAmount.value : 0
+  const cashPaid = payType.value === 'CASH'
+    ? cashAmount.value
+    : payType.value === 'MIXED' ? mixedCash.value : 0
+
+  paySubmitting.value = true
+  try {
+    const result = await submitMemberPayment({
+      memberId: selectedMember.value.id,
+      items: cart.items.map((item) => ({ productId: item.productId, quantity: item.quantity })),
+      payType: payType.value,
+      balanceAmount: round2(balancePaid),
+      cashAmount: round2(cashPaid),
+    })
+    ElMessage.success(
+      `支付成功，账单 ${result.billNo}` + (result.cashChange > 0 ? `，找零 ¥${result.cashChange.toFixed(2)}` : ''),
+    )
+    payDialogVisible.value = false
+    cart.clear()
+    void loadProducts()
+  } catch {
+    // 错误提示由请求拦截器统一处理
+  } finally {
+    paySubmitting.value = false
+  }
 }
 </script>
 
@@ -158,11 +332,143 @@ function handleCheckout() {
           <span>合计</span>
           <span class="total-amount money">¥{{ totalAmountText }}</span>
         </div>
-        <el-button type="primary" size="large" class="checkout" @click="handleCheckout">结算</el-button>
-        <div class="checkout-hint">结算与支付接口待接入</div>
+        <div class="checkout-actions">
+          <el-button type="primary" size="large" class="checkout" @click="openMemberPayment">会员支付</el-button>
+          <el-button size="large" class="checkout" @click="handleCheckout">普通结算</el-button>
+        </div>
+        <div class="checkout-hint">会员支付支持余额 / 现金 / 混合；普通结算按原价现金收款</div>
       </div>
     </section>
   </div>
+
+  <el-dialog v-model="payDialogVisible" title="会员支付" width="540px" destroy-on-close>
+    <el-form label-width="90px">
+      <el-form-item label="选择会员">
+        <el-select
+          v-model="selectedMemberId"
+          filterable
+          remote
+          clearable
+          :remote-method="searchMembers"
+          :loading="memberLoading"
+          placeholder="输入姓名或手机号搜索"
+          style="width: 100%"
+          @change="handleMemberChange"
+        >
+          <el-option
+            v-for="item in memberOptions"
+            :key="item.id"
+            :label="`${item.name}（${item.phone}）${item.memberType === 'PREMIUM' ? ' · 高级会员' : ''}`"
+            :value="item.id"
+          />
+        </el-select>
+      </el-form-item>
+
+      <template v-if="selectedMember">
+        <div class="member-summary">
+          <span>{{ selectedMember.name }}</span>
+          <span>{{ selectedMember.phone }}</span>
+          <span>余额 ¥{{ memberBalance.toFixed(2) }}</span>
+          <span>优惠 {{ selectedMember.discount === null ? '无' : Number(selectedMember.discount).toFixed(2) }}</span>
+        </div>
+
+        <div class="amount-lines">
+          <div><span>商品合计</span><span>¥{{ subtotal.toFixed(2) }}</span></div>
+          <div><span>会员折扣</span><span>{{ memberDiscount.toFixed(2) }}</span></div>
+          <div class="payable"><span>应收金额</span><span>¥{{ payableAmount.toFixed(2) }}</span></div>
+        </div>
+
+        <el-form-item label="支付方式">
+          <el-radio-group v-model="payType" @change="handlePayTypeChange">
+            <el-radio-button value="BALANCE" :disabled="memberBalance < payableAmount">余额支付</el-radio-button>
+            <el-radio-button value="CASH">现金支付</el-radio-button>
+            <el-radio-button value="MIXED" :disabled="memberBalance <= 0">余额+现金</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+
+        <el-alert
+          v-if="payType === 'BALANCE' && memberBalance < payableAmount"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="会员余额不足，请选择现金支付或余额+现金"
+          class="pay-alert"
+        />
+
+        <el-form-item v-if="payType === 'BALANCE'" label="余额支付">
+          <el-input :model-value="`¥${payableAmount.toFixed(2)}`" disabled />
+        </el-form-item>
+
+        <template v-if="payType === 'CASH'">
+          <el-form-item label="现金收款">
+            <el-input-number
+              v-model="cashAmount"
+              :min="0"
+              :precision="2"
+              :step="10"
+              style="width: 100%"
+            />
+          </el-form-item>
+          <el-form-item label="找零">
+            <el-input :model-value="`¥${memberCashChange.toFixed(2)}`" disabled />
+          </el-form-item>
+        </template>
+
+        <template v-if="payType === 'MIXED'">
+          <el-form-item label="余额支付">
+            <el-input-number
+              v-model="balanceAmount"
+              :min="0"
+              :max="Math.min(memberBalance, payableAmount)"
+              :precision="2"
+              :step="1"
+              style="width: 100%"
+            />
+          </el-form-item>
+          <el-form-item label="现金支付">
+            <el-input :model-value="`¥${mixedCash.toFixed(2)}`" disabled />
+          </el-form-item>
+        </template>
+      </template>
+    </el-form>
+
+    <template #footer>
+      <el-button @click="payDialogVisible = false">取消</el-button>
+      <el-button type="primary" :loading="paySubmitting" :disabled="!canSubmitPayment" @click="submitPayment">
+        确认支付
+      </el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog v-model="cashDialogVisible" title="普通结算" width="440px" destroy-on-close>
+    <el-form label-width="90px">
+      <el-form-item label="商品合计">
+        <el-input :model-value="`¥${cashPayable.toFixed(2)}`" disabled />
+      </el-form-item>
+      <el-form-item label="应收金额">
+        <el-input :model-value="`¥${cashPayable.toFixed(2)}`" disabled />
+      </el-form-item>
+      <el-form-item label="现金收款">
+        <el-input-number
+          v-model="cashReceived"
+          :min="0"
+          :precision="2"
+          :step="10"
+          style="width: 100%"
+        />
+      </el-form-item>
+      <el-form-item label="找零">
+        <el-input :model-value="`¥${ordinaryCashChange.toFixed(2)}`" disabled />
+      </el-form-item>
+    </el-form>
+
+    <template #footer>
+      <el-button @click="cashDialogVisible = false">取消</el-button>
+      <el-button type="primary" :loading="cashSubmitting" :disabled="!canSubmitCash" @click="confirmCashPayment">
+        确认收款
+      </el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
@@ -379,10 +685,59 @@ function handleCheckout() {
   width: 100%;
 }
 
+.checkout-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.checkout-actions .el-button {
+  width: 100%;
+  margin-left: 0;
+}
+
 .checkout-hint {
   text-align: center;
   font-size: 12px;
   color: #9ca3af;
+}
+
+.member-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  font-size: 13px;
+  color: #4b5563;
+  background: #f9fafb;
+  border-radius: 8px;
+}
+
+.amount-lines {
+  margin-bottom: 14px;
+  padding: 0 4px;
+  font-size: 13px;
+  color: #4b5563;
+}
+
+.amount-lines > div {
+  display: flex;
+  justify-content: space-between;
+  padding: 3px 0;
+}
+
+.amount-lines .payable {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px dashed #e5e7eb;
+  font-size: 15px;
+  font-weight: 600;
+  color: #dc2626;
+}
+
+.pay-alert {
+  margin-bottom: 14px;
 }
 
 @media (max-width: 1200px) {

@@ -4,6 +4,12 @@ server:
 spring:
   application:
     name: shopeasy-server
+  autoconfigure:
+    # 使用自定义 SecurityFilterChain + JWT，无需默认的内存用户
+    exclude: org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+  profiles:
+    # 本地开发默认加载 server/config/application-local.yml（该文件不提交）
+    default: local
   datasource:
     url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:shopeasy}?useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
     username: ${DB_USER:root}
@@ -14,6 +20,11 @@ spring:
   jackson:
     time-zone: Asia/Shanghai
     date-format: yyyy-MM-dd HH:mm:ss
+  servlet:
+    multipart:
+      # 采购单 PDF 附件上限
+      max-file-size: 10MB
+      max-request-size: 12MB
 
 mybatis-plus:
   configuration:
@@ -32,3 +43,11 @@ springdoc:
 logging:
   level:
     com.shopeasy: info
+
+app:
+  # 附件存储根目录，默认位于 server/uploads
+  upload-dir: ${UPLOAD_DIR:uploads}
+  jwt:
+    # 生产环境务必通过 JWT_SECRET 环境变量覆盖
+    secret: ${JWT_SECRET:ShopEasyLocalDevelopmentJwtSecretKey2026}
+    expire-hours: ${JWT_EXPIRE_HOURS:12}

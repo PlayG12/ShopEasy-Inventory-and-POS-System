@@ -8,10 +8,6 @@ defineProps<{
 <template>
   <div class="page">
     <div class="page-header">
-      <div>
-        <h2 class="page-title">{{ title }}</h2>
-        <p class="page-subtitle">模块骨架已就绪，业务功能待实现。</p>
-      </div>
       <el-tag type="info" effect="plain">待开发</el-tag>
     </div>
 

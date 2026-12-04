@@ -6,9 +6,18 @@ export async function fetchProducts(query: ProductQuery): Promise<PageResult<Pro
   return response.data.data
 }
 
-export async function fetchCategories(): Promise<Category[]> {
-  const response = await http.get<ApiResponse<Category[]>>('/categories')
+export async function fetchCategories(storeId?: number): Promise<Category[]> {
+  const response = await http.get<ApiResponse<Category[]>>('/categories', { params: { storeId } })
   return response.data.data
+}
+
+export async function createCategory(payload: { name: string; storeId?: number | null }): Promise<number> {
+  const response = await http.post<ApiResponse<number>>('/categories', payload)
+  return response.data.data
+}
+
+export async function deleteCategory(id: number): Promise<void> {
+  await http.delete<ApiResponse<void>>(`/categories/${id}`)
 }
 
 export async function createProduct(payload: ProductPayload): Promise<number> {

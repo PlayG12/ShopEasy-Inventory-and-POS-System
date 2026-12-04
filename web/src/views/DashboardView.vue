@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Goods, ShoppingCart } from '@element-plus/icons-vue'
 import http from '../api/http'
+import { useAuthStore } from '../stores/auth'
 import type { ApiResponse } from '../api/types'
 
 const router = useRouter()
+const auth = useAuthStore()
+const canUsePos = computed(() => !auth.isAdmin)
 const backendStatus = ref<'checking' | 'online' | 'offline'>('checking')
 
 const stats = [
@@ -32,10 +35,6 @@ onMounted(async () => {
 <template>
   <div class="page">
     <div class="page-header">
-      <div>
-        <h2 class="page-title">经营概览</h2>
-        <p class="page-subtitle">当前为项目骨架，商品管理与收银台已接入后端，其余模块待实现。</p>
-      </div>
       <el-tag :type="backendStatus === 'online' ? 'success' : backendStatus === 'offline' ? 'danger' : 'info'">
         {{ statusText }}
       </el-tag>
@@ -49,40 +48,25 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div class="content-grid">
-      <el-card shadow="never" class="business-card">
-        <template #header>
-          <span class="card-title">快捷入口</span>
-        </template>
-        <div class="quick-actions">
-          <el-button type="primary" size="large" :icon="ShoppingCart" @click="router.push('/pos')">
-            打开收银台
-          </el-button>
-          <el-button size="large" :icon="Goods" @click="router.push('/products')">
-            管理商品
-          </el-button>
-        </div>
-        <el-divider />
-        <ul class="todo-list">
-          <li>采购入库：采购单 → 到货入库 → 库存流水</li>
-          <li>销售结算：购物车 → 支付 → 扣减库存并生成流水</li>
-          <li>报表中心：日结、商品排行、毛利分析</li>
-        </ul>
-      </el-card>
-
-      <el-card shadow="never" class="business-card">
-        <template #header>
-          <span class="card-title">技术栈</span>
-        </template>
-        <div class="stack-list">
-          <div><span>前端</span>Vue 3 + TypeScript + Vite + Element Plus</div>
-          <div><span>状态 / 路由</span>Pinia + Vue Router</div>
-          <div><span>后端</span>Spring Boot 3 + MyBatis-Plus</div>
-          <div><span>数据库</span>MySQL 8 + Flyway</div>
-          <div><span>接口文档</span>Swagger UI（/swagger-ui.html）</div>
-        </div>
-      </el-card>
-    </div>
+    <el-card shadow="never" class="business-card">
+      <template #header>
+        <span class="card-title">快捷入口</span>
+      </template>
+      <div class="quick-actions">
+        <el-button v-if="canUsePos" type="primary" size="large" :icon="ShoppingCart" @click="router.push('/pos')">
+          打开收银台
+        </el-button>
+        <el-button size="large" :icon="Goods" @click="router.push('/products')">
+          管理商品
+        </el-button>
+      </div>
+      <el-divider />
+      <ul class="todo-list">
+        <li>采购入库：采购单 → 到货入库 → 库存流水</li>
+        <li>销售结算：购物车 → 支付 → 扣减库存并生成流水</li>
+        <li>报表中心：日结、商品排行、毛利分析</li>
+      </ul>
+    </el-card>
   </div>
 </template>
 
@@ -118,12 +102,6 @@ onMounted(async () => {
   color: #9ca3af;
 }
 
-.content-grid {
-  display: grid;
-  grid-template-columns: 1.4fr 1fr;
-  gap: 16px;
-}
-
 .card-title {
   font-weight: 600;
 }
@@ -142,27 +120,9 @@ onMounted(async () => {
   font-size: 13px;
 }
 
-.stack-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  font-size: 13px;
-  color: #374151;
-}
-
-.stack-list span {
-  display: inline-block;
-  width: 84px;
-  color: #9ca3af;
-}
-
 @media (max-width: 1100px) {
   .stat-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .content-grid {
-    grid-template-columns: 1fr;
   }
 }
 </style>

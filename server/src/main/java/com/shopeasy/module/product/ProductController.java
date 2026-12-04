@@ -28,8 +28,9 @@ public class ProductController {
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "20") long size,
             @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) Long categoryId) {
-        return ApiResponse.ok(productService.page(page, size, keyword, categoryId));
+            @RequestParam(required = false) Long categoryId,
+            @RequestParam(required = false) Long storeId) {
+        return ApiResponse.ok(productService.page(page, size, keyword, categoryId, storeId));
     }
 
     @GetMapping("/{id}")
